@@ -20,6 +20,15 @@ public class FakeGitHub :
     public List<string> PullRequestBodies { get; } = [];
     public bool CanPush { get; set; } = true;
     public bool TruncateRecursiveTrees { get; set; }
+    public bool Mergeable { get; set; } = true;
+
+    /// <summary>
+    /// The number of requests for the state of a new fork or pull request, that are done before GitHub has finished processing it in the background.
+    /// </summary>
+    public int RequestsUntilProcessed { get; set; }
+
+    public HttpStatusCode UnprocessedForkStatus { get; set; } = HttpStatusCode.Conflict;
+    public List<TimeSpan> Delays { get; } = [];
 
     record Entry(string Path, string Mode, string Type, string Sha);
 
@@ -62,7 +71,15 @@ public class FakeGitHub :
         Requests.Count(_ => _.StartsWith(start));
 
     public IGitProviderGateway CreateGateway(IWebProxy? webProxy, Action<string> log) =>
-        new GitHubGateway(Octokit.Credentials.Anonymous, () => this, log);
+        new GitHubGateway(
+            Octokit.Credentials.Anonymous,
+            () => this,
+            log,
+            _ =>
+            {
+                Delays.Add(_);
+                return Task.CompletedTask;
+            });
 
     public LibGit2Sharp.Credentials CreateLibGit2SharpCredentials() =>
         new LibGit2Sharp.DefaultCredentials();
@@ -126,6 +143,8 @@ public class FakeGitHub :
                 {
                     id = 2,
                     name,
+                    full_name = $"the-login/{name}",
+                    default_branch = "main",
                     clone_url = "the-clone-url",
                     owner = new
                     {
@@ -141,10 +160,17 @@ public class FakeGitHub :
                 PullRequestBodies.Add((string) body!["body"]!);
                 headOfPullRequest = $"{name}/{body["head"]}";
                 baseOfPullRequest = $"{name}/{body["base"]}";
-                return Ok(new
+                isMergeableKnown = false;
+                return Ok(PullRequest());
+
+            case ("GET", "pulls/1"):
+                isMergeableKnown = IsProcessed();
+                return Ok(PullRequest());
+
+            case ("PUT", "pulls/1/merge") when !isMergeableKnown || !Mergeable:
+                return (HttpStatusCode.MethodNotAllowed, new
                 {
-                    id = 1,
-                    number = 1
+                    message = "Pull Request is not mergeable"
                 });
 
             case ("PUT", "pulls/1/merge"):
@@ -153,6 +179,17 @@ public class FakeGitHub :
                 {
                     merged = true
                 });
+
+            case ("GET", _) when action.StartsWith("git/ref") && segments[1] == "the-login":
+                if (!IsProcessed())
+                {
+                    return (UnprocessedForkStatus, new
+                    {
+                        message = "Git Repository is empty."
+                    });
+                }
+
+                return Ok(Reference("main", new('a', 40)));
 
             case ("GET", _) when action.StartsWith("git/ref"):
                 var branch = action.Substring(action.IndexOf("heads/", StringComparison.Ordinal) + "heads/".Length);
@@ -210,6 +247,34 @@ public class FakeGitHub :
 
     string? headOfPullRequest;
     string? baseOfPullRequest;
+    bool isMergeableKnown;
+
+    object PullRequest()
+    {
+        bool? mergeable = null;
+        if (isMergeableKnown)
+        {
+            mergeable = Mergeable;
+        }
+
+        return new
+        {
+            id = 1,
+            number = 1,
+            mergeable
+        };
+    }
+
+    bool IsProcessed()
+    {
+        if (RequestsUntilProcessed == 0)
+        {
+            return true;
+        }
+
+        RequestsUntilProcessed--;
+        return false;
+    }
 
     static (HttpStatusCode, object) Ok(object result) =>
         (HttpStatusCode.OK, result);

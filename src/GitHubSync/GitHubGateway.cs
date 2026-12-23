@@ -12,18 +12,20 @@ class GitHubGateway
     Dictionary<string, HashSet<string>> knownBlobsPerRepository = new();
     Dictionary<string, HashSet<string>> knownTreesPerRepository = new();
     GitHubClient client;
+    Func<TimeSpan, Task> delay;
     string blobStoragePath;
 
     public GitHubGateway(Credentials credentials, IWebProxy? proxy, Action<string> log) :
-        this(credentials, () => HttpMessageHandlerFactory.CreateDefault(proxy), log)
+        this(credentials, () => HttpMessageHandlerFactory.CreateDefault(proxy), log, Task.Delay)
     {
     }
 
-    internal GitHubGateway(Credentials credentials, Func<HttpMessageHandler> buildHandler, Action<string> log)
+    internal GitHubGateway(Credentials credentials, Func<HttpMessageHandler> buildHandler, Action<string> log, Func<TimeSpan, Task> delay)
     {
         client = ClientFrom(credentials, buildHandler);
 
         this.log = log;
+        this.delay = delay;
 
         blobStoragePath = Path.Combine(Path.GetTempPath(), $"GitHubSync-{Guid.NewGuid()}");
         Directory.CreateDirectory(blobStoragePath);
@@ -61,7 +63,59 @@ class GitHubGateway
         var apiConnection = new ApiConnection(client.Connection);
         var forkClient = new RepositoryForksClient(apiConnection);
 
-        return new GitHubRepository(await forkClient.Create(owner, name, new()));
+        var fork = await forkClient.Create(owner, name, new());
+
+        // GitHub creates a fork in the background, and documents that this can take up to 5 minutes.
+        // Until then the fork has no branches, and can not be pushed to
+        var timeout = TimeSpan.FromMinutes(5);
+        if (!await WaitUntil(() => HasDefaultBranch(fork), timeout, $"fork '{fork.FullName}' to be created"))
+        {
+            throw new($"The fork '{fork.FullName}' was not ready after {timeout.TotalMinutes} minutes.");
+        }
+
+        return new GitHubRepository(fork);
+    }
+
+    async Task<bool> HasDefaultBranch(Repository repository)
+    {
+        try
+        {
+            await client.Git.Reference.Get(repository.Owner.Login, repository.Name, $"heads/{repository.DefaultBranch}");
+            return true;
+        }
+        catch (ApiException exception)
+            when (exception.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict)
+        {
+            // Conflict is returned for a repository that is still empty
+            return false;
+        }
+    }
+
+    async Task<bool> WaitUntil(Func<Task<bool>> condition, TimeSpan timeout, string description)
+    {
+        var maxInterval = TimeSpan.FromSeconds(10);
+        var interval = TimeSpan.FromSeconds(1);
+        var waited = TimeSpan.Zero;
+
+        while (!await condition())
+        {
+            if (waited >= timeout)
+            {
+                return false;
+            }
+
+            log($"Waiting {interval.TotalSeconds} seconds for {description}.");
+            await delay(interval);
+
+            waited += interval;
+            interval *= 2;
+            if (interval > maxInterval)
+            {
+                interval = maxInterval;
+            }
+        }
+
+        return true;
     }
 
     public async Task DownloadBlob(Parts source, Stream targetStream)
@@ -453,9 +507,9 @@ class GitHubGateway
 
         if (merge)
         {
-            if (!pullRequest.Mergeable.GetValueOrDefault(true))
+            if (await IsMergeable(owner, repository, pullRequest) == false)
             {
-                throw new($"PR not mergable: {prUrl}");
+                throw new($"PR not mergeable: {prUrl}");
             }
 
             log($"API Query - Merge pull request '#{pullRequest.Number}' in '{owner}/{repository}'. -> {prUrl}");
@@ -465,6 +519,29 @@ class GitHubGateway
         }
 
         return pullRequest.Number;
+    }
+
+    // Null when GitHub did not determine it in time. Then the merge itself has to show if it is possible
+    async Task<bool?> IsMergeable(string owner, string repository, PullRequest pullRequest)
+    {
+        var mergeable = pullRequest.Mergeable;
+
+        // GitHub determines this in the background, so it is usually not known when the pull request has just been created
+        await WaitUntil(
+            async () =>
+            {
+                if (mergeable == null)
+                {
+                    var current = await client.PullRequest.Get(owner, repository, pullRequest.Number);
+                    mergeable = current.Mergeable;
+                }
+
+                return mergeable != null;
+            },
+            TimeSpan.FromMinutes(1),
+            $"pull request '#{pullRequest.Number}' in '{owner}/{repository}' to be mergeable");
+
+        return mergeable;
     }
 
     public void Dispose()

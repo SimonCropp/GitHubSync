@@ -7,10 +7,15 @@ class RepoToSync(string owner, string repo, string targetBranch)
     public string Repo { get; } = repo;
     public string TargetBranch { get; } = targetBranch;
 
+    // The source of each path in the target
+    Dictionary<string, Parts> mappedTargets = new();
+
+    /// <remarks>
+    /// Call this for the source that has precedence first. A target path that is already mapped from another source is skipped.
+    /// </remarks>
     public Mapper GetMapper(List<SyncItem> syncItems)
     {
         var mapper = new Mapper();
-        var added = new HashSet<(string? source, string? target)>();
 
         foreach (var syncItem in syncItems)
         {
@@ -18,13 +23,10 @@ class RepoToSync(string owner, string repo, string targetBranch)
 
             if (syncItem.ToBeAdded)
             {
-                // The same file can be included more than once, for example by itself and by its folder
-                if (!added.Add((syncItem.Parts.Path, toPart.Path)))
+                if (TryMapTarget(syncItem.Parts, toPart))
                 {
-                    continue;
+                    mapper.Add(syncItem.Parts, toPart);
                 }
-
-                mapper.Add(syncItem.Parts, toPart);
             }
             else
             {
@@ -33,6 +35,26 @@ class RepoToSync(string owner, string repo, string targetBranch)
         }
 
         return mapper;
+    }
+
+    bool TryMapTarget(Parts source, Parts target)
+    {
+        if (mappedTargets.TryAdd(target.Path!, source))
+        {
+            return true;
+        }
+
+        var existing = mappedTargets[target.Path!];
+
+        // The same file can be included more than once, for example by itself and by its folder.
+        // For different sources, the one that was mapped first has precedence
+        if (existing.Path == source.Path ||
+            existing.Root().Url != source.Root().Url)
+        {
+            return false;
+        }
+
+        throw new InvalidOperationException($"Both '{existing.Path}' and '{source.Path}' of '{source.Owner}/{source.Repository}' are mapped to '{target.Path}' in '{Owner}/{Repo}'. Use a different target path for one of them.");
     }
 
     static string? ApplyTargetPathTemplate(SyncItem syncItem)

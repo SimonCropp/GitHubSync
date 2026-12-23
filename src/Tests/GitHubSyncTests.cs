@@ -302,6 +302,139 @@ public class GitHubSyncTests
         Assert.Equal("new", gitHub.FilesInBranch("target", "main")["a.txt"]);
     }
 
+    [Fact]
+    public async Task MergeWaitsUntilMergeableIsKnown()
+    {
+        AddChangedFile();
+        gitHub.RequestsUntilProcessed = 3;
+
+        await BuildRepoSync().Sync(SyncOutput.MergePullRequest);
+
+        Assert.Equal([1, 2, 4], gitHub.Delays.Select(_ => _.TotalSeconds));
+        Assert.Equal("new", gitHub.FilesInBranch("target", "main")["a.txt"]);
+    }
+
+    [Fact]
+    public async Task PullRequestThatIsNotMergeableThrows()
+    {
+        AddChangedFile();
+        gitHub.Mergeable = false;
+
+        var exception = await Assert.ThrowsAsync<Exception>(() => BuildRepoSync().Sync(SyncOutput.MergePullRequest));
+
+        Assert.Equal("PR not mergeable: https://github.com/Owner/target/pull/1", exception.InnerException!.Message);
+        Assert.Equal(0, gitHub.CountRequests("PUT "));
+    }
+
+    [Fact]
+    public async Task MergeIsAttemptedWhenMergeableStaysUnknown()
+    {
+        AddChangedFile();
+        gitHub.RequestsUntilProcessed = int.MaxValue;
+
+        await Assert.ThrowsAsync<Exception>(() => BuildRepoSync().Sync(SyncOutput.MergePullRequest));
+
+        Assert.Equal(1, gitHub.CountRequests("PUT "));
+        Assert.InRange(gitHub.Delays.Sum(_ => _.TotalSeconds), 60, 70);
+    }
+
+    [Fact]
+    public async Task PullRequestWithoutMergeDoesNotWait()
+    {
+        AddChangedFile();
+        gitHub.RequestsUntilProcessed = int.MaxValue;
+
+        await BuildRepoSync().Sync();
+
+        Assert.Empty(gitHub.Delays);
+        Assert.Equal(0, gitHub.CountRequests("GET /repos/Owner/target/pulls/1"));
+    }
+
+    void AddChangedFile()
+    {
+        gitHub.AddRepository("source", "main", new()
+        {
+            ["a.txt"] = "new"
+        });
+        gitHub.AddRepository("target", "main", new()
+        {
+            ["a.txt"] = "old"
+        });
+    }
+
+    [Fact]
+    public async Task FilesOfOneSourceWithTheSameTargetThrows()
+    {
+        gitHub.AddRepository("source", "main", new()
+        {
+            ["a.txt"] = "a",
+            ["b.txt"] = "b"
+        });
+        gitHub.AddRepository("target", "main", new()
+        {
+            ["keep.txt"] = "keep"
+        });
+
+        var exception = await Assert.ThrowsAsync<Exception>(() => BuildRepoSyncWithSameTarget().Sync());
+
+        Assert.Equal(
+            "Both 'a.txt' and 'b.txt' of 'Owner/source' are mapped to 'x.txt' in 'Owner/target'. Use a different target path for one of them.",
+            exception.InnerException!.Message);
+    }
+
+    [Fact]
+    public async Task LaterSourceOverridesTargetOfEarlierSource()
+    {
+        gitHub.AddRepository("source", "main", new()
+        {
+            ["a.txt"] = "earlier"
+        });
+        gitHub.AddRepository("source2", "main", new()
+        {
+            ["b.txt"] = "later"
+        });
+        gitHub.AddRepository("target", "main", new()
+        {
+            ["x.txt"] = "old"
+        });
+        var repoSync = BuildRepoSyncWithSameTarget();
+        repoSync.AddSourceRepository("Owner", "source2", "main");
+
+        await AssertSync(repoSync, new()
+        {
+            ["x.txt"] = "later"
+        });
+    }
+
+    [Fact]
+    public async Task LaterSourceThatIsInSyncStillOverridesEarlierSource()
+    {
+        gitHub.AddRepository("source", "main", new()
+        {
+            ["a.txt"] = "earlier"
+        });
+        gitHub.AddRepository("source2", "main", new()
+        {
+            ["b.txt"] = "later"
+        });
+        gitHub.AddRepository("target", "main", new()
+        {
+            ["x.txt"] = "later"
+        });
+        var repoSync = BuildRepoSyncWithSameTarget();
+        repoSync.AddSourceRepository("Owner", "source2", "main");
+
+        Assert.Empty(await repoSync.Sync());
+    }
+
+    RepoSync BuildRepoSyncWithSameTarget()
+    {
+        var repoSync = BuildRepoSync(SyncMode.ExcludeAllByDefault);
+        repoSync.AddBlob("a.txt", "x.txt");
+        repoSync.AddBlob("b.txt", "x.txt");
+        return repoSync;
+    }
+
     RepoSync BuildRepoSync(SyncMode syncMode = SyncMode.IncludeAllByDefault)
     {
         var repoSync = new RepoSync(
