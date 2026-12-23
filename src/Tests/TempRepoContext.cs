@@ -17,7 +17,7 @@ public class TempRepoContext :
         return new(tempBranchName);
     }
 
-    public async Task VerifyCommit(UpdateResult updateResult)
+    public static async Task VerifyCommit(UpdateResult updateResult)
     {
         var commit = await Client.GitHubClient.Git.Commit.Get(Client.RepositoryOwner, "GitHubSync.TestRepository", updateResult.CommitSha);
         await Verify(new

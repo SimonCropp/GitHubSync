@@ -57,7 +57,7 @@ public class RepoSyncTests(ITestOutputHelper output)
         repoSync.AddTargetRepository(new(credentials, Client.RepositoryOwner, "GitHubSync.TestRepository", repoContext.TempBranchName));
 
         var sync = await repoSync.Sync(SyncOutput.CreateCommit);
-        await repoContext.VerifyCommit(sync.Single());
+        await TempRepoContext.VerifyCommit(sync.Single());
     }
 }
 #endif
