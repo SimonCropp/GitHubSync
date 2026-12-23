@@ -1,8 +1,30 @@
 using Octokit;
 
-class GitHubNewTree(string parentPath, NewTree newTree) : INewTree
+class GitHubNewTree(string parentPath) : INewTree
 {
-    internal NewTree OriginalTree => newTree;
+    public INewTreeItemCollection Tree { get; } = new GitHubNewTreeItemCollection(parentPath);
 
-    public INewTreeItemCollection Tree { get; } = new GitHubNewTreeItemCollection(parentPath, newTree);
+    internal NewTree ToOctokit()
+    {
+        var newTree = new NewTree();
+        foreach (var item in Tree)
+        {
+            newTree.Tree.Add(
+                new()
+                {
+                    Mode = item.Mode,
+                    Path = item.Name,
+                    Sha = item.Sha,
+                    Type = item.Type switch
+                    {
+                        TreeType.Blob => Octokit.TreeType.Blob,
+                        TreeType.Tree => Octokit.TreeType.Tree,
+                        TreeType.Commit => Octokit.TreeType.Commit,
+                        _ => throw new NotSupportedException()
+                    }
+                });
+        }
+
+        return newTree;
+    }
 }

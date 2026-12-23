@@ -9,14 +9,19 @@ class GitHubGateway
     Dictionary<string, GitHubCommit> commitCachePerOwnerRepositoryBranch = new();
     Dictionary<string, Tuple<Parts, ITreeItem>> blobCachePerPath = new();
     Dictionary<string, Tuple<Parts, ITreeResponse>> treeCachePerPath = new();
-    Dictionary<string, IList<string>> knownBlobsPerRepository = new();
-    Dictionary<string, IList<string>> knownTreesPerRepository = new();
+    Dictionary<string, HashSet<string>> knownBlobsPerRepository = new();
+    Dictionary<string, HashSet<string>> knownTreesPerRepository = new();
     GitHubClient client;
     string blobStoragePath;
 
-    public GitHubGateway(Credentials credentials, IWebProxy? proxy, Action<string> log)
+    public GitHubGateway(Credentials credentials, IWebProxy? proxy, Action<string> log) :
+        this(credentials, () => HttpMessageHandlerFactory.CreateDefault(proxy), log)
     {
-        client = ClientFrom(credentials, proxy);
+    }
+
+    internal GitHubGateway(Credentials credentials, Func<HttpMessageHandler> buildHandler, Action<string> log)
+    {
+        client = ClientFrom(credentials, buildHandler);
 
         this.log = log;
 
@@ -26,11 +31,11 @@ class GitHubGateway
         log($"Ctor - Create temp blob storage '{blobStoragePath}'.");
     }
 
-    static GitHubClient ClientFrom(Credentials credentials, IWebProxy? proxy)
+    static GitHubClient ClientFrom(Credentials credentials, Func<HttpMessageHandler> buildHandler)
     {
         var connection = new Connection(
             new("GitHubSync"),
-            new HttpClientAdapter(() => HttpMessageHandlerFactory.CreateDefault(proxy)));
+            new HttpClientAdapter(buildHandler));
 
         return new(connection)
         {
@@ -46,9 +51,9 @@ class GitHubGateway
 
     public async Task<bool> IsCollaborator(string owner, string name)
     {
-        // Note: checking whether a user is a collaborator requires push access
-        var allRepos = await client.Repository.GetAllForCurrent();
-        return allRepos.Any(_ => string.Equals(_.FullName, $"{owner}/{name}", StringComparison.OrdinalIgnoreCase));
+        // Read access is not enough, since the sync pushes to the repository
+        var repository = await client.Repository.Get(owner, name);
+        return repository.Permissions is {Push: true};
     }
 
     public async Task<IRepository> Fork(string owner, string name)
@@ -61,19 +66,22 @@ class GitHubGateway
 
     public async Task DownloadBlob(Parts source, Stream targetStream)
     {
-        var downloadUrl = $"https://raw.githubusercontent.com/{source.Owner}/{source.Repository}/{source.Branch}/{source.Path}";
+        var blob = await BlobFrom(source, true);
+        var sha = blob!.Item2.Sha;
 
-        log($"Downloading blob from '{downloadUrl}'");
+        await FetchBlob(source.Owner, source.Repository, sha);
 
-        using var httpClient = new HttpClient();
-        using var response = await httpClient.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead);
-        await using var streamToReadFrom = await response.Content.ReadAsStreamAsync();
-        await streamToReadFrom.CopyToAsync(targetStream);
+        await using var blobStream = File.OpenRead(Path.Combine(blobStoragePath, sha));
+        await blobStream.CopyToAsync(targetStream);
     }
 
     public async Task<bool> HasOpenPullRequests(string owner, string name, string prTitle)
     {
-        var pullRequests = await client.PullRequest.GetAllForRepository(owner, name);
+        var options = new ApiOptions
+        {
+            PageSize = 100
+        };
+        var pullRequests = await client.PullRequest.GetAllForRepository(owner, name, options);
 
         return pullRequests.Any(_ => string.Equals(_.Title, prTitle, StringComparison.OrdinalIgnoreCase));
     }
@@ -138,6 +146,16 @@ class GitHubGateway
             var commit = await RootCommitFrom(source);
 
             sha = commit.Tree.Sha;
+
+            log($"API Query - Retrieve all trees of '{sha.Substring(0, 7)}' from '{source.Owner}/{source.Repository}' ({source.Url}).");
+
+            var allTrees = await client.Git.Tree.GetRecursive(source.Owner, source.Repository, sha);
+            if (!allTrees.Truncated)
+            {
+                return AddAllTrees(source, sha, allTrees.Tree);
+            }
+
+            log($"'{source.Url}' is too large to retrieve at once. Retrieving each tree when it is needed.");
         }
         else
         {
@@ -147,8 +165,7 @@ class GitHubGateway
                 return null;
             }
 
-            var name = source.Path.Split('/').Last();
-            var treeItem = parentTreeResponse.Item2.Tree.FirstOrDefault(ti => ti.Type == TreeType.Tree && ti.Path == name);
+            var treeItem = parentTreeResponse.Item2.Tree.FirstOrDefault(_ => _.Type == TreeType.Tree && _.Name == source.Name);
 
             if (treeItem == null)
             {
@@ -167,23 +184,48 @@ class GitHubGateway
             sha.Substring(0, 7), source.Owner, source.Repository, source.Url));
 
         var tree = await client.Git.Tree.Get(source.Owner, source.Repository, sha);
-        var parts = new Parts(source.Owner, source.Repository, TreeEntryTargetType.Tree, source.Branch, source.Path, tree.Sha);
 
-        var treeFrom = AddToPathCache(parts, new GitHubTreeResponse(tree));
-        AddToKnown<ITreeResponse>(parts.Sha!, parts.Owner, parts.Repository);
+        return AddTree(source, source.Path, tree.Sha, tree.Tree.Select(_ => new GitHubTreeItem(_, source.Path)));
+    }
 
-        foreach (var i in tree.Tree)
+    // The items have a path relative to the root, and include the content of all nested trees
+    Tuple<Parts, ITreeResponse> AddAllTrees(Parts root, string rootSha, IReadOnlyList<TreeItem> items)
+    {
+        var itemsPerTree = items
+            .Select(_ => new GitHubTreeItem(_, null))
+            .ToLookup(_ => _.ParentPath);
+
+        foreach (var tree in items.Where(_ => _.Type.Value == Octokit.TreeType.Tree))
         {
-            switch (i.Type.Value)
+            AddTree(root, tree.Path, tree.Sha, itemsPerTree[tree.Path]);
+        }
+
+        return AddTree(root, null, rootSha, itemsPerTree[""]);
+    }
+
+    Tuple<Parts, ITreeResponse> AddTree(Parts source, string? path, string sha, IEnumerable<GitHubTreeItem> items)
+    {
+        var parts = new Parts(source.Owner, source.Repository, TreeEntryTargetType.Tree, source.Branch, path, sha);
+        var response = new GitHubTreeResponse(path ?? "", items.ToList());
+
+        var treeFrom = AddToPathCache(parts, response);
+        AddToKnown<ITreeResponse>(sha, parts.Owner, parts.Repository);
+
+        foreach (var item in response.Tree)
+        {
+            switch (item.Type)
             {
-                case Octokit.TreeType.Blob:
-                    var p = parts.Combine(TreeEntryTargetType.Blob, i.Path, i.Sha, i.Mode);
-                    AddToPathCache(p, new GitHubTreeItem(i));
-                    AddToKnown<IBlob>(i.Sha, source.Owner, source.Repository);
+                case TreeType.Blob:
+                    AddToPathCache(parts.Combine(TreeEntryTargetType.Blob, item.Name, item.Sha, item.Mode), item);
+                    AddToKnown<IBlob>(item.Sha, parts.Owner, parts.Repository);
                     break;
 
-                case Octokit.TreeType.Tree:
-                    AddToKnown<ITreeResponse>(i.Sha, parts.Owner, parts.Repository);
+                case TreeType.Tree:
+                    AddToKnown<ITreeResponse>(item.Sha, parts.Owner, parts.Repository);
+                    break;
+
+                case TreeType.Commit:
+                    // A submodule. The commit it points to is in another repository
                     break;
 
                 default:
@@ -192,6 +234,26 @@ class GitHubGateway
         }
 
         return treeFrom;
+    }
+
+    void RemoveFromCache(string owner, string repository, string branch)
+    {
+        commitCachePerOwnerRepositoryBranch.Remove($"{owner}/{repository}/{branch}");
+        RemoveFrom(treeCachePerPath);
+        RemoveFrom(blobCachePerPath);
+
+        void RemoveFrom<T>(Dictionary<string, Tuple<Parts, T>> cache)
+        {
+            foreach (var (url, (parts, _)) in cache.ToList())
+            {
+                if (parts.Owner == owner &&
+                    parts.Repository == repository &&
+                    parts.Branch == branch)
+                {
+                    cache.Remove(url);
+                }
+            }
+        }
     }
 
     public async Task<Tuple<Parts, ITreeItem>?> BlobFrom(Parts source, bool throwsIfNotFound)
@@ -218,8 +280,7 @@ class GitHubGateway
 
         var sourcePath = source.Path!;
 
-        var blobName = sourcePath.Split('/').Last();
-        var blobEntry = parentTree.Item2.Tree.FirstOrDefault(ti => ti.Type == TreeType.Blob && ti.Path == blobName);
+        var blobEntry = parentTree.Item2.Tree.FirstOrDefault(_ => _.Type == TreeType.Blob && _.Name == source.Name);
 
         if (blobEntry == null)
         {
@@ -248,13 +309,8 @@ class GitHubGateway
 
         if (!dic.TryGetValue(sha, out var l))
         {
-            l = new List<string>();
+            l = [];
             dic.Add(sha, l);
-        }
-
-        if (l.Contains(or))
-        {
-            return;
         }
 
         l.Add(or);
@@ -274,24 +330,19 @@ class GitHubGateway
         return l.Contains(or);
     }
 
-    IDictionary<string, IList<string>> CacheFor<T>()
+    Dictionary<string, HashSet<string>> CacheFor<T>()
     {
-        IDictionary<string, IList<string>> dic;
-
         if (typeof(T) == typeof(IBlob))
         {
-            dic = knownBlobsPerRepository;
-        }
-        else if (typeof(T) == typeof(ITreeResponse))
-        {
-            dic = knownTreesPerRepository;
-        }
-        else
-        {
-            throw new NotSupportedException();
+            return knownBlobsPerRepository;
         }
 
-        return dic;
+        if (typeof(T) == typeof(ITreeResponse))
+        {
+            return knownTreesPerRepository;
+        }
+
+        throw new NotSupportedException();
     }
 
     public async Task<string> CreateCommit(string treeSha, string owner, string repo, string parentCommitSha, string branch, string commitMessage)
@@ -308,7 +359,7 @@ class GitHubGateway
 
     public async Task<string> CreateTree(INewTree newTree, string owner, string repo)
     {
-        var createdTree = await client.Git.Tree.Create(owner, repo, ((GitHubNewTree)newTree).OriginalTree);
+        var createdTree = await client.Git.Tree.Create(owner, repo, ((GitHubNewTree) newTree).ToOctokit());
 
         log($"API Query - Create tree '{createdTree.Sha.Substring(0, 7)}' in '{owner}/{repo}'.");
 
@@ -355,7 +406,8 @@ class GitHubGateway
         switch (blob.Encoding.Value)
         {
             case EncodingType.Utf8:
-                File.WriteAllText(blobPath, blob.Content, Encoding.UTF8);
+                // Must not write a byte order mark, since that changes the content
+                File.WriteAllText(blobPath, blob.Content);
                 break;
 
             case EncodingType.Base64:
@@ -408,6 +460,8 @@ class GitHubGateway
 
             log($"API Query - Merge pull request '#{pullRequest.Number}' in '{owner}/{repository}'. -> {prUrl}");
             await client.Repository.PullRequest.Merge(owner, repository, pullRequest.Number, new());
+
+            RemoveFromCache(owner, repository, targetBranch);
         }
 
         return pullRequest.Number;
@@ -430,5 +484,5 @@ class GitHubGateway
     }
 
     public INewTree CreateNewTree(string? path) =>
-        new GitHubNewTree(string.IsNullOrWhiteSpace(path) ? "" : $"{path}/", new());
+        new GitHubNewTree(string.IsNullOrWhiteSpace(path) ? "" : $"{path}/");
 }

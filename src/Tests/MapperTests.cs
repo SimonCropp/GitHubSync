@@ -101,4 +101,19 @@
         Assert.Throws<InvalidOperationException>(() => m.Add(from, to));
     }
 
+    [Fact]
+    public void TargetsAreComparedByValue()
+    {
+        var from = new Parts("source", "r", TreeEntryTargetType.Blob, "branch", "file.txt");
+
+        var added = new Mapper().Add(from, Target());
+        Assert.Throws<InvalidOperationException>(() => added.Remove(Target()));
+
+        var removed = new Mapper().Remove(Target()).Remove(Target());
+        Assert.Single(removed.ToBeRemovedEntries);
+        Assert.Throws<InvalidOperationException>(() => removed.Add(from, Target()));
+
+        static Parts Target() =>
+            new("target", "r", TreeEntryTargetType.Blob, "branch", "file.txt");
+    }
 }

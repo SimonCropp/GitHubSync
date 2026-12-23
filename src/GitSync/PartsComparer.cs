@@ -13,7 +13,11 @@ class PartsComparer :
             return false;
         }
 
-        return x.GetHashCode() == y.GetHashCode();
+        return x.Owner == y.Owner &&
+               x.Repository == y.Repository &&
+               x.Type == y.Type &&
+               x.Branch == y.Branch &&
+               x.Path == y.Path;
     }
 
     public int GetHashCode(Parts parts)

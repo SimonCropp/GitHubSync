@@ -1,24 +1,8 @@
-using System.Net;
-
-class Syncer :
-    IDisposable
+class Syncer(
+    IGitProviderGateway gateway,
+    ICredentials credentials,
+    Action<string> log)
 {
-    IGitProviderGateway gateway;
-    Action<string> log;
-    ICredentials credentials;
-
-    public Syncer(
-        ICredentials credentials,
-        IWebProxy? proxy = null,
-        Action<string>? log = null)
-    {
-        this.log = log ?? nullLogger;
-        this.credentials = credentials;
-        gateway = this.credentials.CreateGateway(proxy, this.log);
-    }
-
-    static Action<string> nullLogger = _ => { };
-
     internal async Task<Mapper> Diff(Mapper input)
     {
         Guard.AgainstNull(input);
@@ -123,6 +107,7 @@ class Syncer :
         var root = updatesPerOwnerRepositoryBranch.First().Item1.Root();
 
         string commitSha;
+        IRepository? fork = null;
 
         var isCollaborator = skipCollaboratorCheck ||
                              await gateway.IsCollaborator(root.Owner, root.Repository);
@@ -139,7 +124,16 @@ class Syncer :
                 throw new NotSupportedException($"User is not a collaborator, sync output '{expectedOutput}' is not supported, only creating PRs is supported");
             }
 
-            commitSha = await ProcessUpdatesInFork(root, branchName, updatesPerOwnerRepositoryBranch, commitMessage);
+            fork = await gateway.Fork(root.Owner, root.Repository);
+            commitSha = await ForkUpdater.Push(
+                gateway,
+                credentials,
+                $"https://github.com/{root.Owner}/{root.Repository}",
+                fork.CloneUrl,
+                root.Branch,
+                branchName,
+                commitMessage,
+                updatesPerOwnerRepositoryBranch);
         }
 
         if (expectedOutput == SyncOutput.CreateCommit)
@@ -158,7 +152,7 @@ class Syncer :
             var merge = expectedOutput == SyncOutput.MergePullRequest;
             var prSourceBranch = branchName;
 
-            if (isCollaborator)
+            if (fork == null)
             {
                 await gateway.CreateBranch(root.Owner, root.Repository, branchName, commitSha);
             }
@@ -167,18 +161,17 @@ class Syncer :
                 // Never auto-merge
                 merge = false;
 
-                var forkedRepository = await gateway.Fork(root.Owner, root.Repository);
-                prSourceBranch = $"{forkedRepository.Owner.Login}:{prSourceBranch}";
+                prSourceBranch = $"{fork.Owner.Login}:{branchName}";
             }
 
             var prNumber = await gateway.CreatePullRequest(root.Owner, root.Repository, prSourceBranch, root.Branch, pullRequestTitle, merge, description);
 
-            if (isCollaborator)
+            if (isCollaborator && labels.Length != 0)
             {
                 await gateway.ApplyLabels(root.Owner, root.Repository, prNumber, labels);
             }
 
-            return new($"https://github.com/{root.Owner}/{root.Repository}/pull/{prNumber}", commitSha, root.Branch, prNumber);
+            return new($"https://github.com/{root.Owner}/{root.Repository}/pull/{prNumber}", commitSha, branchName, prNumber);
         }
 
         throw new NotSupportedException();
@@ -214,94 +207,6 @@ class Syncer :
 
         var commitSha = await gateway.CreateCommit(btt, root.Owner, root.Repository, parentCommit.Sha, root.Branch, commitMessage);
         return commitSha;
-    }
-
-    async Task<string> ProcessUpdatesInFork(Parts root, string temporaryBranchName, IList<Tuple<Parts, IParts>> updatesPerOwnerRepositoryBranch, string commitMessage)
-    {
-        var forkedRepository = await gateway.Fork(root.Owner, root.Repository);
-
-        var temporaryPath = Path.Combine(Path.GetTempPath(), "GitHubSync", root.Owner, root.Repository);
-
-        if (Directory.Exists(temporaryPath))
-        {
-            Directory.Delete(temporaryPath, true);
-        }
-
-        Directory.CreateDirectory(temporaryPath);
-
-        // Step 1: clone the fork
-        var repositoryPath = LibGit2Sharp.Repository.Clone(forkedRepository.CloneUrl, temporaryPath, new()
-        {
-            BranchName = root.Branch
-        });
-
-        var currentUser = await gateway.GetCurrentUser();
-        var commitSignature = new LibGit2Sharp.Signature(currentUser.Name, currentUser.Email ?? "hidden@protected.com", DateTimeOffset.Now);
-
-        using var repository = new LibGit2Sharp.Repository(repositoryPath);
-        // Step 2: ensure upstream
-        var remotes = repository.Network.Remotes;
-        var originRemote = remotes["origin"];
-        var upstreamRemote = remotes["upstream"] ?? remotes.Add("upstream", $"https://github.com/{root.Owner}/{root.Repository}");
-
-        LibGit2Sharp.Commands.Fetch(repository, "upstream", upstreamRemote.FetchRefSpecs.Select(_ => _.Specification), null, null);
-
-        // Step 3: create local branch
-        var tempBranch = repository.Branches.Add(temporaryBranchName, "HEAD");
-        repository.Branches.Update(tempBranch, b =>
-        {
-            b.Remote = originRemote.Name;
-            b.UpstreamBranch = tempBranch.CanonicalName;
-            //b.Upstream = $"refs/heads/{temporaryBranchName}";
-            //b.UpstreamBranch = $""
-        });
-
-        LibGit2Sharp.Commands.Checkout(repository, tempBranch);
-
-        // Step 4: ensure we have the latest
-        var upstreamMasterBranch = repository.Branches["upstream/master"];
-
-        repository.Merge(upstreamMasterBranch, commitSignature, new());
-
-        // Step 5: create delta
-        foreach (var change in updatesPerOwnerRepositoryBranch)
-        {
-            var source = change.Item2;
-            var destination = change.Item1;
-            var fullDestination = Path.Combine(temporaryPath, destination.Path!.Replace('/', Path.DirectorySeparatorChar));
-
-            switch (source)
-            {
-                case Parts parts:
-                    // Directly download raw bytes into file
-                    await using (var fileStream = new FileStream(fullDestination, FileMode.Create))
-                    {
-                        await gateway.DownloadBlob(parts, fileStream);
-                    }
-                    break;
-
-                case Parts.NullParts:
-                    File.Delete(fullDestination);
-                    break;
-
-                default:
-                    throw new InvalidOperationException($"Unsupported 'from' type ({source.GetType().FullName}).");
-            }
-        }
-
-        // Step 6: stage all files
-        LibGit2Sharp.Commands.Stage(repository, "*");
-
-        // Step 7: create & push commit
-        var commit = repository.Commit(commitMessage, commitSignature, commitSignature,
-            new());
-
-        repository.Network.Push(tempBranch, new()
-        {
-            CredentialsProvider = (_, _, _) => credentials.CreateLibGit2SharpCredentials()
-        });
-
-        return commit.Sha;
     }
 
     static string UrlSanitize(string branch) =>
@@ -357,14 +262,8 @@ class Syncer :
             switch (source.Type)
             {
                 case TreeEntryTargetType.Blob:
-                    var blobFrom = await gateway.BlobFrom(source, true);
-                    if (blobFrom == null)
-                    {
-                        continue;
-                    }
-                    var sourceBlobItem = blobFrom.Item2;
                     newTree.Tree.Add(
-                        sourceBlobItem.Mode,
+                        source.Mode!,
                         destination.Name!,
                         source.Sha!,
                         TreeType.Blob);
@@ -410,7 +309,7 @@ class Syncer :
 
     static void RemoveTreeItemFrom(INewTree tree, string name)
     {
-        var existing = tree.Tree.SingleOrDefault(ti => ti.Path == name);
+        var existing = tree.Tree.SingleOrDefault(_ => _.Name == name);
 
         if (existing == null)
         {
@@ -475,7 +374,11 @@ class Syncer :
                     break;
 
                 case TreeType.Tree:
-                    await SyncTree(treeFrom.Item1.Combine(TreeEntryTargetType.Tree, i.Path, i.Sha, i.Mode), destinationOwner, destinationRepository);
+                    await SyncTree(treeFrom.Item1.Combine(TreeEntryTargetType.Tree, i.Name, i.Sha, i.Mode), destinationOwner, destinationRepository);
+                    break;
+
+                case TreeType.Commit:
+                    // A submodule. There is no content to copy, only the reference
                     break;
 
                 default:
@@ -521,7 +424,4 @@ class Syncer :
 
         return outPart;
     }
-
-    public void Dispose() =>
-        gateway.Dispose();
 }

@@ -1,14 +1,19 @@
 ﻿static class UrlHelper
 {
-    public static string GetCompany(string url)
-    {
-        var uri = new Uri(url);
-        return uri.PathAndQuery.Substring(1).Split('/').First();
-    }
+    public static string GetCompany(string url) =>
+        Segments(url).First();
 
     public static string GetProject(string url)
     {
-        var uri = new Uri(url);
-        return uri.PathAndQuery.Split('/').Last();
+        var project = Segments(url).Last();
+        if (project.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+        {
+            return project.Substring(0, project.Length - ".git".Length);
+        }
+
+        return project;
     }
+
+    static string[] Segments(string url) =>
+        new Uri(url).AbsolutePath.Trim('/').Split('/');
 }
