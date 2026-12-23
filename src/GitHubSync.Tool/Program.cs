@@ -81,11 +81,7 @@
             syncOutput = SyncOutput.MergePullRequest;
         }
 
-        return sync.Sync(
-            $"GitHubSync update - {targetRepository.Branch}",
-            $"GitHubSync-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}",
-            $"GitHubSync update - {targetRepository.Branch}",
-            syncOutput);
+        return sync.Sync(syncOutput);
     }
 
     static RepositoryInfo BuildInfo(string url, string branch, ICredentials credentials)

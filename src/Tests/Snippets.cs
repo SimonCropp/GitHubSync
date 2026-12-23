@@ -37,11 +37,19 @@
             branch: "master"));
 
         // Run the sync
+        await repoSync.Sync(syncOutput: SyncOutput.MergePullRequest);
+
+        #endregion
+    }
+
+    public static async Task SyncCustomMessages(RepoSync repoSync)
+    {
+        #region customMessages
+
         await repoSync.Sync(
             pullRequestTitle: "Pull request title",
             branchName: "GitBranchName",
-            commitMessage: "Commit message",
-            syncOutput: SyncOutput.MergePullRequest);
+            commitMessage: "Commit message");
 
         #endregion
     }

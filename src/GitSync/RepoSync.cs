@@ -155,7 +155,11 @@ public class RepoSync(
         itemsToSync.Add(new(parts, syncMode == SyncMode.IncludeAllByDefault, null));
     }
 
-    public async Task<IReadOnlyList<UpdateResult>> Sync(string pullRequestTitle, string branchName, string commitMessage, SyncOutput syncOutput = SyncOutput.CreatePullRequest)
+    public async Task<IReadOnlyList<UpdateResult>> Sync(
+        SyncOutput syncOutput = SyncOutput.CreatePullRequest,
+        string? pullRequestTitle = null,
+        string? branchName = null,
+        string? commitMessage = null)
     {
         var list = new List<UpdateResult>();
         foreach (var targetRepository in targets)
@@ -164,8 +168,12 @@ public class RepoSync(
             {
                 var targetRepositoryDisplayName = $"{targetRepository.Owner}/{targetRepository.Repository}";
 
+                // Includes the target branch, so that targets in the same repository do not block each other
+                var defaultMessage = $"GitHubSync update - {targetRepository.Branch}";
+                var targetPullRequestTitle = pullRequestTitle ?? defaultMessage;
+
                 using var syncer = new Syncer(targetRepository.Credentials, null, log);
-                if (!await syncer.CanSynchronize(targetRepository, syncOutput, pullRequestTitle))
+                if (!await syncer.CanSynchronize(targetRepository, syncOutput, targetPullRequestTitle))
                 {
                     continue;
                 }
@@ -178,7 +186,15 @@ public class RepoSync(
                     continue;
                 }
 
-                var sync = await syncer.Sync(syncContext.Diff, syncOutput, branchName, commitMessage, pullRequestTitle, labelsToApplyOnPullRequests, syncContext.Description, skipCollaboratorCheck);
+                var sync = await syncer.Sync(
+                    syncContext.Diff,
+                    syncOutput,
+                    branchName ?? $"GitHubSync-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}",
+                    commitMessage ?? defaultMessage,
+                    targetPullRequestTitle,
+                    labelsToApplyOnPullRequests,
+                    syncContext.Description,
+                    skipCollaboratorCheck);
                 if (sync.Count == 0)
                 {
                     log($"Repo {targetRepositoryDisplayName} is in sync");
