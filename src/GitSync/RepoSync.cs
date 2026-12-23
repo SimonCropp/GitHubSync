@@ -102,6 +102,8 @@ public class RepoSync(
         descriptionBuilder.AppendLine();
         descriptionBuilder.AppendLine("The following source template repositories were used:");
 
+        var targetRepositoryToSync = new RepoToSync(targetRepository.Owner, targetRepository.Repository, targetRepository.Branch);
+
         // Note: iterate backwards, later registered sources should override earlier registrations
         for (var i = sources.Count - 1; i >= 0; i--)
         {
@@ -119,8 +121,6 @@ public class RepoSync(
 
                 ProcessItem(item, itemsToSync, source);
             }
-
-            var targetRepositoryToSync = new RepoToSync(targetRepository.Owner, targetRepository.Repository, targetRepository.Branch);
 
             var sourceMapper = targetRepositoryToSync.GetMapper(itemsToSync);
             var diff = await syncer.Diff(sourceMapper);
