@@ -1,8 +1,7 @@
 ﻿#if DEBUG
-[Explicit]
 public class CleanupTests
 {
-    [Fact]
+    [Fact(Explicit = true)]
     public async Task Run()
     {
         var existing = await Client.GitHubClient.Repository.Branch.GetAll(Client.RepositoryOwner, "GitHubSync.TestRepository");
