@@ -4,6 +4,8 @@ public abstract class MapperBase
 {
     Dictionary<Parts, ICollection<Parts>> toBeAddedOrUpdatedEntries = new(new PartsComparer());
     List<Parts> toBeRemovedEntries = new();
+    HashSet<Parts> addedOrUpdatedTargets = new(new PartsComparer());
+    HashSet<Parts> removedTargets = new(new PartsComparer());
 
     protected void AddOrRemove_Internal(IParts from, Parts to)
     {
@@ -15,7 +17,7 @@ public abstract class MapperBase
                     throw new ArgumentException($"Cannot map [{toAddOrUpdate.Type}: {toAddOrUpdate.Url}] to [{to.Type}: {to.Url}]. ");
                 }
 
-                if (toBeRemovedEntries.Contains(to))
+                if (removedTargets.Contains(to))
                 {
                     throw new InvalidOperationException($"Cannot add this as the target path '{to.Path}' in branch'{to.Branch}' of '{to.Owner}/{to.Repository}' as it's already scheduled for removal.");
                 }
@@ -27,6 +29,7 @@ public abstract class MapperBase
                 }
 
                 parts.Add(to);
+                addedOrUpdatedTargets.Add(to);
 
                 break;
 
@@ -36,18 +39,16 @@ public abstract class MapperBase
                     throw new NotSupportedException($"Removing a '{nameof(TreeEntryTargetType.Tree)}' isn't supported.");
                 }
 
-                if (toBeAddedOrUpdatedEntries.Values.SelectMany(_ => _).Contains(to))
+                if (addedOrUpdatedTargets.Contains(to))
                 {
                     throw new InvalidOperationException(
                         $"Cannot remove this as the target path '{to.Path}' in branch '{to.Branch}' of '{to.Owner}/{to.Repository}' as it's already scheduled for addition.");
                 }
 
-                if (toBeRemovedEntries.Contains(to))
+                if (removedTargets.Add(to))
                 {
-                    return;
+                    toBeRemovedEntries.Add(to);
                 }
-
-                toBeRemovedEntries.Add(to);
 
                 break;
 

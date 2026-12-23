@@ -3,9 +3,12 @@
     public static async Task SyncPr(ICredentials octokitCredentials)
     {
         #region usage
-        // Create a new RepoSync
+
+        // Create a new RepoSync that only syncs the items added below.
+        // The default, IncludeAllByDefault, syncs everything.
         var repoSync = new RepoSync(
-            log: Console.WriteLine);
+            log: Console.WriteLine,
+            syncMode: SyncMode.ExcludeAllByDefault);
 
         // Add source repo(s)
         repoSync.AddSourceRepository(new(
@@ -15,13 +18,13 @@
             repository: "TheSingleSourceRepository",
             branch: "master"));
 
-        // Add sources(s), only allowed when SyncMode == ExcludeAllByDefault
+        // Add item(s), only allowed when SyncMode == ExcludeAllByDefault
         repoSync.AddBlob("sourceFile.txt");
         repoSync.AddBlob("code.cs");
+        repoSync.AddSourceItem(TreeEntryTargetType.Tree, "folder");
 
-        // Remove sources(s), only allowed when SyncMode == IncludeAllByDefault
-        repoSync.AddBlob("sourceFile.txt");
-        repoSync.AddBlob("code.cs");
+        // To exclude item(s), only allowed when SyncMode == IncludeAllByDefault
+        // repoSync.RemoveBlob("sourceFile.txt");
 
         // Add target repo(s)
         repoSync.AddTargetRepository(new(

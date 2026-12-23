@@ -11,7 +11,12 @@
     {
         foreach (var content in (await gateway.TreeFrom(new(sourceOwner, sourceRepository, TreeEntryTargetType.Tree, branch, path), true))!.Item2.Tree)
         {
-            var contentPath = content.Path;
+            var contentPath = content.Name;
+            if (path != null)
+            {
+                contentPath = $"{path}/{content.Name}";
+            }
+
             if (content.Type == TreeType.Blob)
             {
                 items.Add(contentPath);

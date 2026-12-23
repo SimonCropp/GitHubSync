@@ -29,9 +29,11 @@ https://nuget.org/packages/GitHubSync/
 <!-- snippet: usage -->
 <a id='snippet-usage'></a>
 ```cs
-// Create a new RepoSync
+// Create a new RepoSync that only syncs the items added below.
+// The default, IncludeAllByDefault, syncs everything.
 var repoSync = new RepoSync(
-    log: Console.WriteLine);
+    log: Console.WriteLine,
+    syncMode: SyncMode.ExcludeAllByDefault);
 
 // Add source repo(s)
 repoSync.AddSourceRepository(new(
@@ -41,13 +43,13 @@ repoSync.AddSourceRepository(new(
     repository: "TheSingleSourceRepository",
     branch: "master"));
 
-// Add sources(s), only allowed when SyncMode == ExcludeAllByDefault
+// Add item(s), only allowed when SyncMode == ExcludeAllByDefault
 repoSync.AddBlob("sourceFile.txt");
 repoSync.AddBlob("code.cs");
+repoSync.AddSourceItem(TreeEntryTargetType.Tree, "folder");
 
-// Remove sources(s), only allowed when SyncMode == IncludeAllByDefault
-repoSync.AddBlob("sourceFile.txt");
-repoSync.AddBlob("code.cs");
+// To exclude item(s), only allowed when SyncMode == IncludeAllByDefault
+// repoSync.RemoveBlob("sourceFile.txt");
 
 // Add target repo(s)
 repoSync.AddTargetRepository(new(
@@ -65,7 +67,7 @@ repoSync.AddTargetRepository(new(
 // Run the sync
 await repoSync.Sync(syncOutput: SyncOutput.MergePullRequest);
 ```
-<sup><a href='/src/Tests/Snippets.cs#L5-L42' title='Snippet source file'>snippet source</a> | <a href='#snippet-usage' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Tests/Snippets.cs#L5-L45' title='Snippet source file'>snippet source</a> | <a href='#snippet-usage' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 
@@ -86,7 +88,7 @@ await repoSync.Sync(
     branchName: "GitBranchName",
     commitMessage: "Commit message");
 ```
-<sup><a href='/src/Tests/Snippets.cs#L47-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-customMessages' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Tests/Snippets.cs#L50-L57' title='Snippet source file'>snippet source</a> | <a href='#snippet-customMessages' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Custom values are used as is for every target repository:

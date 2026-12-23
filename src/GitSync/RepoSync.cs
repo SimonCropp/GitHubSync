@@ -10,6 +10,11 @@ public class RepoSync(
     List<RepositoryInfo> sources = new();
     List<RepositoryInfo> targets = new();
 
+    /// <summary>
+    /// Set to share what is retrieved between multiple instances. The caller is responsible for disposing it.
+    /// </summary>
+    internal GatewayCache? Gateways { get; init; }
+
     public void AddBlob(string path, string? target = null) =>
         AddSourceItem(TreeEntryTargetType.Blob, path, target);
 
@@ -51,10 +56,10 @@ public class RepoSync(
 
         if (!toBeAdded && syncMode == SyncMode.ExcludeAllByDefault)
         {
-            throw new NotSupportedException($"Adding items is not supported when mode is '{syncMode}'");
+            throw new NotSupportedException($"Removing items is not supported when mode is '{syncMode}'");
         }
 
-        manualSyncItems.Add(new(path, target));
+        manualSyncItems.Add(new(type, path, target));
     }
 
     public void AddSourceRepository(RepositoryInfo sourceRepository) =>
@@ -72,9 +77,23 @@ public class RepoSync(
     ICredentials OrDefaultCredentials(ICredentials? credentials) =>
         credentials ?? defaultCredentials ?? throw new("defaultCredentials required");
 
-    public async Task<SyncContext> CalculateSyncContext(RepositoryInfo targetRepository)
+    public Task<SyncContext> CalculateSyncContext(RepositoryInfo targetRepository) =>
+        WithGateways(_ => CalculateSyncContext(targetRepository, _));
+
+    async Task<T> WithGateways<T>(Func<GatewayCache, Task<T>> action)
     {
-        using var syncer = new Syncer(targetRepository.Credentials, null, log);
+        if (Gateways != null)
+        {
+            return await action(Gateways);
+        }
+
+        using var gateways = new GatewayCache(log);
+        return await action(gateways);
+    }
+
+    async Task<SyncContext> CalculateSyncContext(RepositoryInfo targetRepository, GatewayCache gateways)
+    {
+        var syncer = BuildSyncer(targetRepository, gateways);
         var diffs = new List<Mapper>();
         var includedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -90,15 +109,13 @@ public class RepoSync(
             var displayName = $"{source.Owner}/{source.Repository}";
             var itemsToSync = new List<SyncItem>();
 
-            using var gateway = source.Credentials.CreateGateway(null, log);
+            var gateway = gateways.Get(source.Credentials);
             foreach (var item in await GitProviderGatewayExtensions.GetRecursive(gateway, source.Owner, source.Repository, null, source.Branch))
             {
-                if (includedPaths.Contains(item))
+                if (!includedPaths.Add(item))
                 {
                     continue;
                 }
-
-                includedPaths.Add(item);
 
                 ProcessItem(item, itemsToSync, source);
             }
@@ -107,8 +124,7 @@ public class RepoSync(
 
             var sourceMapper = targetRepositoryToSync.GetMapper(itemsToSync);
             var diff = await syncer.Diff(sourceMapper);
-            if (diff.ToBeAddedOrUpdatedEntries.Any() ||
-                diff.ToBeRemovedEntries.Any())
+            if (diff.ToBeAddedOrUpdatedEntries.Any())
             {
                 diffs.Add(diff);
 
@@ -129,13 +145,15 @@ public class RepoSync(
                     finalDiff.Add(item.Key, value);
                 }
             }
-
-            // Note: how to deal with items to be removed
         }
 
         return new(targetRepository, descriptionBuilder.ToString(), finalDiff);
     }
 
+    Syncer BuildSyncer(RepositoryInfo targetRepository, GatewayCache gateways) =>
+        new(gateways.Get(targetRepository.Credentials), targetRepository.Credentials, log);
+
+    // Note: excluded items are left as they are in the target, they are not removed from it
     void ProcessItem(string item, List<SyncItem> itemsToSync, RepositoryInfo source)
     {
         var parts = new Parts(
@@ -144,22 +162,62 @@ public class RepoSync(
             TreeEntryTargetType.Blob,
             source.Branch,
             item);
-        var localManualSyncItems = manualSyncItems.Where(_ => item == _.Path).ToList();
-        if (localManualSyncItems.Count != 0)
-        {
-            itemsToSync.AddRange(localManualSyncItems.Select(_ => new SyncItem(parts, syncMode == SyncMode.ExcludeAllByDefault, _.Target)));
+        var localManualSyncItems = manualSyncItems.Where(_ => IsMatch(_, item)).ToList();
 
+        if (syncMode == SyncMode.ExcludeAllByDefault)
+        {
+            itemsToSync.AddRange(localManualSyncItems.Select(_ => new SyncItem(parts, true, TargetFor(_, item))));
             return;
         }
 
-        itemsToSync.Add(new(parts, syncMode == SyncMode.IncludeAllByDefault, null));
+        if (syncMode == SyncMode.IncludeAllByDefault &&
+            localManualSyncItems.Count == 0)
+        {
+            itemsToSync.Add(new(parts, true, null));
+        }
     }
 
-    public async Task<IReadOnlyList<UpdateResult>> Sync(
+    static bool IsMatch(ManualSyncItem manualItem, string item)
+    {
+        if (manualItem.Type == TreeEntryTargetType.Tree)
+        {
+            return item.StartsWith($"{manualItem.Path.TrimEnd('/')}/", StringComparison.Ordinal);
+        }
+
+        return item == manualItem.Path;
+    }
+
+    static ResolveTarget? TargetFor(ManualSyncItem manualItem, string item)
+    {
+        var target = manualItem.Target;
+        if (target == null ||
+            manualItem.Type != TreeEntryTargetType.Tree)
+        {
+            return target;
+        }
+
+        // The target is the folder, so keep the path of the file inside that folder
+        var pathInTree = item.Substring(manualItem.Path.TrimEnd('/').Length + 1);
+        return (owner, repository, branch, _) =>
+        {
+            var targetTree = target(owner, repository, branch, manualItem.Path).Trim('/');
+            return $"{targetTree}/{pathInTree}".TrimStart('/');
+        };
+    }
+
+    public Task<IReadOnlyList<UpdateResult>> Sync(
         SyncOutput syncOutput = SyncOutput.CreatePullRequest,
         string? pullRequestTitle = null,
         string? branchName = null,
-        string? commitMessage = null)
+        string? commitMessage = null) =>
+        WithGateways(_ => Sync(syncOutput, pullRequestTitle, branchName, commitMessage, _));
+
+    async Task<IReadOnlyList<UpdateResult>> Sync(
+        SyncOutput syncOutput,
+        string? pullRequestTitle,
+        string? branchName,
+        string? commitMessage,
+        GatewayCache gateways)
     {
         var list = new List<UpdateResult>();
         foreach (var targetRepository in targets)
@@ -172,13 +230,13 @@ public class RepoSync(
                 var defaultMessage = $"GitHubSync update - {targetRepository.Branch}";
                 var targetPullRequestTitle = pullRequestTitle ?? defaultMessage;
 
-                using var syncer = new Syncer(targetRepository.Credentials, null, log);
+                var syncer = BuildSyncer(targetRepository, gateways);
                 if (!await syncer.CanSynchronize(targetRepository, syncOutput, targetPullRequestTitle))
                 {
                     continue;
                 }
 
-                var syncContext = await CalculateSyncContext(targetRepository);
+                var syncContext = await CalculateSyncContext(targetRepository, gateways);
 
                 if (!syncContext.Diff.ToBeAddedOrUpdatedEntries.Any())
                 {

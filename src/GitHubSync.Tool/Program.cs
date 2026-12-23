@@ -30,6 +30,9 @@
     {
         var context = ContextLoader.Load(fileName);
 
+        // Shared, so that a template is only retrieved once
+        using var gateways = new GatewayCache(Console.WriteLine);
+
         var returnValue = 0;
         var repositories = context.Repositories;
         for (var i = 0; i < repositories.Count; i++)
@@ -43,7 +46,7 @@
 
             try
             {
-                await SyncRepository(context, targetRepository, credentials);
+                await SyncRepository(context, targetRepository, credentials, gateways);
 
                 Console.WriteLine($"{prefix} Synchronized '{targetRepository}', took {stopwatch.Elapsed:hh\\:mm\\:ss}");
             }
@@ -52,23 +55,30 @@
                 returnValue = 1;
                 Console.WriteLine($"Failed to synchronize '{targetRepository}'. Exception: {exception}");
 
-                Console.WriteLine("Press a key to continue...");
-                Console.ReadKey();
+                // There is nobody to press a key on a build server
+                if (!Console.IsInputRedirected)
+                {
+                    Console.WriteLine("Press a key to continue...");
+                    Console.ReadKey();
+                }
             }
         }
 
         return returnValue;
     }
 
-    static Task SyncRepository(Context context, Repository targetRepository, ICredentials credentials)
+    static Task SyncRepository(Context context, Repository targetRepository, ICredentials credentials, GatewayCache gateways)
     {
-        var sync = new RepoSync(Console.WriteLine);
+        var sync = new RepoSync(Console.WriteLine)
+        {
+            Gateways = gateways
+        };
 
         var targetInfo = BuildInfo(targetRepository.Url, targetRepository.Branch, credentials);
         sync.AddTargetRepository(targetInfo);
 
         foreach (var sourceRepository in targetRepository.Templates
-            .Select(_ => context.Templates.First(x => x.name == _)))
+                     .Select(_ => context.Templates.First(x => x.name == _)))
         {
             var sourceInfo = BuildInfo(sourceRepository.url, sourceRepository.branch, credentials);
             sync.AddSourceRepository(sourceInfo);

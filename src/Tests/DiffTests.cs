@@ -1,9 +1,12 @@
 ﻿#if DEBUG
 
-public class DiffTests(ITestOutputHelper output)
+public class DiffTests(ITestOutputHelper output) :
+    IDisposable
 {
+    GatewayCache gateways = new(output.WriteLine);
+
     Syncer BuildSyncer() =>
-        new(CredentialsHelper.GitHubCredentials, null, output.WriteLine);
+        new(gateways.Get(CredentialsHelper.GitHubCredentials), CredentialsHelper.GitHubCredentials, output.WriteLine);
 
     [Fact]
     public async Task NothingToUpdateWhenSourceBlobAndDestinationBlobHaveTheSameSha()
@@ -13,7 +16,7 @@ public class DiffTests(ITestOutputHelper output)
         var map = new Mapper()
             .Add(blob, blob);
 
-        using var syncer = BuildSyncer();
+        var syncer = BuildSyncer();
         var diff = await syncer.Diff(map);
         await Verify(diff.ToBeAddedOrUpdatedEntries);
     }
@@ -27,7 +30,7 @@ public class DiffTests(ITestOutputHelper output)
         var map = new Mapper()
             .Add(sourceBlob, destinationBlob);
 
-        using var som = BuildSyncer();
+        var som = BuildSyncer();
         var diff = await som.Diff(map);
         await Verify(diff.ToBeAddedOrUpdatedEntries);
     }
@@ -41,7 +44,7 @@ public class DiffTests(ITestOutputHelper output)
         var map = new Mapper()
             .Add(sourceBlob, destinationBlob);
 
-        using var som = BuildSyncer();
+        var som = BuildSyncer();
         var diff = await som.Diff(map);
         await Verify(diff.ToBeAddedOrUpdatedEntries);
     }
@@ -55,7 +58,7 @@ public class DiffTests(ITestOutputHelper output)
         var map = new Mapper()
             .Add(sourceBlob, destinationBlob);
 
-        using var syncer = BuildSyncer();
+        var syncer = BuildSyncer();
         await Assert.ThrowsAsync<Exception>(async () => await syncer.Diff(map));
     }
 
@@ -67,7 +70,7 @@ public class DiffTests(ITestOutputHelper output)
         var map = new Mapper()
             .Add(tree, tree);
 
-        using var syncer = BuildSyncer();
+        var syncer = BuildSyncer();
         var diff = await syncer.Diff(map);
         Assert.Empty(diff.ToBeAddedOrUpdatedEntries);
         Assert.Empty(diff.ToBeRemovedEntries);
@@ -82,7 +85,7 @@ public class DiffTests(ITestOutputHelper output)
         var map = new Mapper()
             .Add(sourceTree, destinationTree);
 
-        using var syncer = BuildSyncer();
+        var syncer = BuildSyncer();
         var diff = await syncer.Diff(map);
         await Verify(diff.ToBeAddedOrUpdatedEntries);
     }
@@ -96,7 +99,7 @@ public class DiffTests(ITestOutputHelper output)
         var map = new Mapper()
             .Add(sourceTree, destinationTree);
 
-        using var syncer = BuildSyncer();
+        var syncer = BuildSyncer();
         var diff = await syncer.Diff(map);
         await Verify(diff.ToBeAddedOrUpdatedEntries);
     }
@@ -110,7 +113,7 @@ public class DiffTests(ITestOutputHelper output)
         var map = new Mapper()
             .Add(sourceTree, destinationTree);
 
-        using var syncer = BuildSyncer();
+        var syncer = BuildSyncer();
         await Assert.ThrowsAsync<Exception>(async () => await syncer.Diff(map));
     }
 
@@ -123,7 +126,7 @@ public class DiffTests(ITestOutputHelper output)
         var map = new Mapper()
             .Add(sourceBlob, destinationBlob);
 
-        using var syncer = BuildSyncer();
+        var syncer = BuildSyncer();
         var diff = await syncer.Diff(map);
         await Verify(diff.ToBeAddedOrUpdatedEntries);
     }
@@ -138,10 +141,12 @@ public class DiffTests(ITestOutputHelper output)
             .Remove(destinationBlob1)
             .Remove(destinationBlob2);
 
-        using var syncer = BuildSyncer();
+        var syncer = BuildSyncer();
         var diff = await syncer.Diff(map);
         await Verify(diff.ToBeRemovedEntries);
     }
 
+    public void Dispose() =>
+        gateways.Dispose();
 }
 #endif

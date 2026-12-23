@@ -10,6 +10,7 @@ class RepoToSync(string owner, string repo, string targetBranch)
     public Mapper GetMapper(List<SyncItem> syncItems)
     {
         var mapper = new Mapper();
+        var added = new HashSet<(string? source, string? target)>();
 
         foreach (var syncItem in syncItems)
         {
@@ -17,6 +18,12 @@ class RepoToSync(string owner, string repo, string targetBranch)
 
             if (syncItem.ToBeAdded)
             {
+                // The same file can be included more than once, for example by itself and by its folder
+                if (!added.Add((syncItem.Parts.Path, toPart.Path)))
+                {
+                    continue;
+                }
+
                 mapper.Add(syncItem.Parts, toPart);
             }
             else

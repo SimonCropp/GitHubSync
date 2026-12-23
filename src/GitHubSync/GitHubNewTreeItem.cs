@@ -1,16 +1,8 @@
-using Octokit;
-
-class GitHubNewTreeItem(string parentPath, NewTreeItem newTreeItem) : INewTreeItem
+class GitHubNewTreeItem(string parentPath, string mode, string name, string sha, TreeType type) : INewTreeItem
 {
-    public string Mode => newTreeItem.Mode;
-    public string Path { get; } = $"{parentPath}{newTreeItem.Path}";
-    public string Name => newTreeItem.Path;
-    public string Sha => newTreeItem.Sha;
-    public TreeType Type { get; } = newTreeItem.Type switch
-    {
-        Octokit.TreeType.Blob => TreeType.Blob,
-        Octokit.TreeType.Tree => TreeType.Tree,
-        Octokit.TreeType.Commit => TreeType.Commit,
-        _ => throw new NotSupportedException()
-    };
+    public string Mode => mode;
+    public string Path { get; } = $"{parentPath}{name}";
+    public string Name => name;
+    public string Sha => sha;
+    public TreeType Type => type;
 }

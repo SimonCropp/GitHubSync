@@ -1,7 +1,5 @@
-using Octokit;
-
-class GitHubTreeResponse(TreeResponse treeResponse) : ITreeResponse
+class GitHubTreeResponse(string path, IReadOnlyList<ITreeItem> tree) : ITreeResponse
 {
-    public string Path => "";
-    public IReadOnlyList<ITreeItem> Tree { get; } = treeResponse.Tree.Select(treeItem => new GitHubTreeItem(treeItem)).ToList();
+    public string Path => path;
+    public IReadOnlyList<ITreeItem> Tree => tree;
 }
