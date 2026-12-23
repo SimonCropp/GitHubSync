@@ -69,6 +69,32 @@ await repoSync.Sync(syncOutput: SyncOutput.MergePullRequest);
 <!-- endSnippet -->
 
 
+### Pull request title, branch name, and commit message
+
+By default, the following are used:
+
+ * Pull request title and commit message: `GitHubSync update - {target branch}`
+ * Branch name: `GitHubSync-{UTC timestamp}`
+
+Each can be customized:
+
+<!-- snippet: customMessages -->
+<a id='snippet-customMessages'></a>
+```cs
+await repoSync.Sync(
+    pullRequestTitle: "Pull request title",
+    branchName: "GitBranchName",
+    commitMessage: "Commit message");
+```
+<sup><a href='/src/Tests/Snippets.cs#L47-L54' title='Snippet source file'>snippet source</a> | <a href='#snippet-customMessages' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Custom values are used as is for every target repository:
+
+ * A target is skipped if it already has an open pull request with the same title. So when targeting multiple branches in the same repository, use a separate `RepoSync` with a different title for each.
+ * The sync fails if the branch name already exists in the target repository. The branch is not deleted when the pull request is merged, so use a different name for each sync, or delete the branch after merging.
+
+
 ## dotnet Tool
 
 This tool allows reading the configuration from a file. This allows customization of the templates and repositories without

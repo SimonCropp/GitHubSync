@@ -41,4 +41,16 @@
 
         #endregion
     }
+
+    public static async Task SyncCustomMessages(RepoSync repoSync)
+    {
+        #region customMessages
+
+        await repoSync.Sync(
+            pullRequestTitle: "Pull request title",
+            branchName: "GitBranchName",
+            commitMessage: "Commit message");
+
+        #endregion
+    }
 }
