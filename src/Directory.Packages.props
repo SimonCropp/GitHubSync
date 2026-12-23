@@ -16,7 +16,7 @@
     <PackageVersion Include="System.Text.Json" Version="11.0.1" />
     <PackageVersion Include="Verify.XunitV3" Version="33.9.4" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
-    <PackageVersion Include="YamlDotNet" Version="18.1.1" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="Argon" Version="0.41.0" />
     <PackageVersion Include="DiffEngine" Version="21.2.4" />
     <PackageVersion Include="EmptyFiles" Version="8.20.1" />
