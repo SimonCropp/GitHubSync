@@ -3,7 +3,7 @@ public class GitHubSyncTests
     FakeGitHub gitHub = new();
 
     [Fact]
-    public async Task NestedFiles()
+    public Task NestedFiles()
     {
         gitHub.AddRepository(
             "source",
@@ -19,7 +19,7 @@ public class GitHubSyncTests
             ["keep.txt"] = "keep"
         });
 
-        await AssertSync(
+        return AssertSync(
             BuildRepoSync(),
             new()
             {
@@ -31,7 +31,7 @@ public class GitHubSyncTests
     }
 
     [Fact]
-    public async Task ExistingFiles()
+    public Task ExistingFiles()
     {
         gitHub.AddRepository("source", "main", new()
         {
@@ -49,7 +49,7 @@ public class GitHubSyncTests
                 ["src/nested/keep.txt"] = "keep"
             });
 
-        await AssertSync(
+        return AssertSync(
             BuildRepoSync(),
             new()
             {
@@ -61,7 +61,7 @@ public class GitHubSyncTests
     }
 
     [Fact]
-    public async Task TreesTooLargeToRetrieveAtOnce()
+    public Task TreesTooLargeToRetrieveAtOnce()
     {
         gitHub.TruncateRecursiveTrees = true;
         gitHub.AddRepository("source", "main", new()
@@ -75,7 +75,7 @@ public class GitHubSyncTests
             ["src/nested/keep.txt"] = "keep"
         });
 
-        await AssertSync(
+        return AssertSync(
             BuildRepoSync(),
             new()
             {
@@ -86,7 +86,7 @@ public class GitHubSyncTests
     }
 
     [Fact]
-    public async Task Submodules()
+    public Task Submodules()
     {
         gitHub.AddRepository("source", "main", new()
         {
@@ -97,7 +97,7 @@ public class GitHubSyncTests
             ["keep.txt"] = "keep"
         }, submodule: "targetModule");
 
-        await AssertSync(
+        return AssertSync(
             BuildRepoSync(),
             new()
             {
@@ -108,7 +108,7 @@ public class GitHubSyncTests
     }
 
     [Fact]
-    public async Task IncludeNestedBlob()
+    public Task IncludeNestedBlob()
     {
         gitHub.AddRepository("source", "main", new()
         {
@@ -122,7 +122,7 @@ public class GitHubSyncTests
         var repoSync = BuildRepoSync(SyncMode.ExcludeAllByDefault);
         repoSync.AddBlob("folder/b.txt");
 
-        await AssertSync(repoSync, new()
+        return AssertSync(repoSync, new()
         {
             ["keep.txt"] = "keep",
             ["folder/b.txt"] = "b"
@@ -134,7 +134,7 @@ public class GitHubSyncTests
     [InlineData("folder/", null, "folder/")]
     [InlineData("folder", "other/place", "other/place/")]
     [InlineData("folder", "", "")]
-    public async Task IncludeTree(string path, string? target, string expectedPrefix)
+    public Task IncludeTree(string path, string? target, string expectedPrefix)
     {
         gitHub.AddRepository(
             "source",
@@ -153,7 +153,7 @@ public class GitHubSyncTests
         var repoSync = BuildRepoSync(SyncMode.ExcludeAllByDefault);
         repoSync.AddSourceItem(TreeEntryTargetType.Tree, path, target);
 
-        await AssertSync(
+        return AssertSync(
             repoSync,
             new()
             {
@@ -164,7 +164,7 @@ public class GitHubSyncTests
     }
 
     [Fact]
-    public async Task IncludeTreeAndBlobInThatTree()
+    public Task IncludeTreeAndBlobInThatTree()
     {
         gitHub.AddRepository("source", "main", new()
         {
@@ -179,7 +179,7 @@ public class GitHubSyncTests
         repoSync.AddBlob("folder/b.txt");
         repoSync.AddBlob("folder/b.txt", "copy.txt");
 
-        await AssertSync(repoSync, new()
+        return AssertSync(repoSync, new()
         {
             ["keep.txt"] = "keep",
             ["folder/b.txt"] = "b",
@@ -188,7 +188,7 @@ public class GitHubSyncTests
     }
 
     [Fact]
-    public async Task ExcludedBlobIsNotChangedInTarget()
+    public Task ExcludedBlobIsNotChangedInTarget()
     {
         gitHub.AddRepository("source", "main", new()
         {
@@ -203,7 +203,7 @@ public class GitHubSyncTests
         var repoSync = BuildRepoSync();
         repoSync.RemoveBlob("a.txt");
 
-        await AssertSync(repoSync, new()
+        return AssertSync(repoSync, new()
         {
             ["a.txt"] = "old",
             ["b.txt"] = "new"
@@ -383,7 +383,7 @@ public class GitHubSyncTests
     }
 
     [Fact]
-    public async Task LaterSourceOverridesTargetOfEarlierSource()
+    public Task LaterSourceOverridesTargetOfEarlierSource()
     {
         gitHub.AddRepository("source", "main", new()
         {
@@ -400,7 +400,7 @@ public class GitHubSyncTests
         var repoSync = BuildRepoSyncWithSameTarget();
         repoSync.AddSourceRepository("Owner", "source2", "main");
 
-        await AssertSync(repoSync, new()
+        return AssertSync(repoSync, new()
         {
             ["x.txt"] = "later"
         });

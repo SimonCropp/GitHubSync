@@ -28,9 +28,12 @@ static class ForkUpdater
             var options = new CloneOptions
             {
                 IsBare = true,
-                BranchName = targetBranch
+                BranchName = targetBranch,
+                FetchOptions =
+                {
+                    CredentialsProvider = (_, _, _) => credentials.CreateLibGit2SharpCredentials()
+                }
             };
-            options.FetchOptions.CredentialsProvider = (_, _, _) => credentials.CreateLibGit2SharpCredentials();
 
             using var repository = new Repository(Repository.Clone(upstreamUrl, directory, options));
             var parent = repository.Head.Tip;

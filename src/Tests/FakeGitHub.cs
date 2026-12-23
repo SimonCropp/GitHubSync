@@ -1,9 +1,3 @@
-using System.Net;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
-
 /// <summary>
 /// An in-memory GitHub, that is used by the real <see cref="GitHubGateway"/>.
 /// </summary>
@@ -84,7 +78,7 @@ public class FakeGitHub :
     public LibGit2Sharp.Credentials CreateLibGit2SharpCredentials() =>
         new LibGit2Sharp.DefaultCredentials();
 
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, Cancel cancel)
     {
         var uri = request.RequestUri!;
         Requests.Add($"{request.Method} {uri.PathAndQuery}");

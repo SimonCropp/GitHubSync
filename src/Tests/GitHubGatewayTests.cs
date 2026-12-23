@@ -1,5 +1,3 @@
-using System.Net;
-using System.Text;
 using Octokit;
 
 public sealed class GitHubGatewayTests :

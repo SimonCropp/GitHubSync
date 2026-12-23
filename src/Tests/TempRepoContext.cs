@@ -1,5 +1,4 @@
-﻿using System.Runtime.CompilerServices;
-using Octokit;
+﻿using Octokit;
 
 public class TempRepoContext :
     IAsyncDisposable

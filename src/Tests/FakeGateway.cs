@@ -1,5 +1,3 @@
-using System.Net;
-
 /// <summary>
 /// An in-memory <see cref="IGitProviderGateway"/>. The source repository contains a single file, and all target repositories are empty.
 /// </summary>

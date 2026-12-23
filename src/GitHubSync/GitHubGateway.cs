@@ -426,7 +426,7 @@ class GitHubGateway
     {
         var blobPath = Path.Combine(blobStoragePath, sha);
 
-        var buf = File.ReadAllBytes(blobPath);
+        var buf = await File.ReadAllBytesAsync(blobPath);
         var base64String = Convert.ToBase64String(buf);
 
         var newBlob = new NewBlob
@@ -461,12 +461,12 @@ class GitHubGateway
         {
             case EncodingType.Utf8:
                 // Must not write a byte order mark, since that changes the content
-                File.WriteAllText(blobPath, blob.Content);
+                await File.WriteAllTextAsync(blobPath, blob.Content);
                 break;
 
             case EncodingType.Base64:
                 var buf = Convert.FromBase64String(blob.Content);
-                File.WriteAllBytes(blobPath, buf);
+                await File.WriteAllBytesAsync(blobPath, buf);
                 break;
 
             default:
